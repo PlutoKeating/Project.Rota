@@ -345,6 +345,8 @@ export interface CandidateView {
   score: number;
   breakdown: ScoreBreakdown;
   excluded: null;
+  /** 班次那一周此人课表是否可信；非 full 的排在后面，自动排班不选。 */
+  coverage: RosterCoverage;
 }
 
 export interface ExcludedView {
@@ -359,6 +361,8 @@ export interface PreviewResult {
   excluded: ExcludedView[];
   appliedWeights: ScoreWeights;
   cooldownDays: number;
+  /** 部门里至少一人有课表：此时自动排班跳过课表缺失的人。 */
+  usesTimetables: boolean;
 }
 
 export interface AssignResult {
@@ -544,6 +548,8 @@ export interface FreeWindowPerson {
   id: Id;
   fullName: string;
   required: boolean;
+  /** 课表只导入了个别周时列出这些周次；其余周记为未知。 */
+  knownWeeks?: number[];
 }
 
 export interface FreeWindowBusy {
@@ -595,4 +601,55 @@ export interface FreeWindowsResult {
   emptyReason: FreeWindowEmptyReason | null;
   /** 满足饭点与必到条件时最多能到场的人数。 */
   bestAttendees: number;
+}
+
+// ---------------------------------------------------------------------------
+// 谁有空：给定时间 → 名单
+// ---------------------------------------------------------------------------
+
+/**
+ * 某人在某一周的课表可信度：
+ * full 可以判断；none 该学期没有任何课表；no_term 这一周不在任何学期内；
+ * partial 课表只导入了个别周（如一张「第 9 周」截图）且不含这一周。
+ */
+export type RosterCoverage = "full" | "partial" | "none" | "no_term";
+
+export interface RosterPerson {
+  id: Id;
+  fullName: string;
+  coverage: RosterCoverage;
+  /** partial：课表实际覆盖的周次。 */
+  knownWeeks?: number[];
+  /** partial：离这一周最近的已知周，其课程平移到本周作为参考。 */
+  referenceWeek?: number;
+}
+
+export interface RosterBusy {
+  personId: Id;
+  startsAt: string;
+  endsAt: string;
+  reason: FreeWindowBusyReason;
+  label: string | null;
+}
+
+export interface WhoFreeInput {
+  /** 1–300 个人员 ID。 */
+  personIds: Id[];
+  /** 这一周里的任意一天（`YYYY-MM-DD`，北京时间），服务端取其周一。 */
+  weekStart: string;
+}
+
+/** 一周内所有人的占用；前端据此即时回答任意时段「谁有空」。 */
+export interface WeekRoster {
+  /** 周一。 */
+  weekStart: string;
+  termId: Id | null;
+  termName: string | null;
+  /** 学期第几周；不在学期内为 null。 */
+  weekIndex: number | null;
+  people: RosterPerson[];
+  /** 本周真实占用：课程、请假、黑名单、已排班。 */
+  busy: RosterBusy[];
+  /** partial 人员参考周的课程，已平移到本周；只作提示，不算确定占用。 */
+  reference: RosterBusy[];
 }

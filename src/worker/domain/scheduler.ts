@@ -19,6 +19,7 @@ import {
 } from "../lib/core";
 import { DEFAULT_WEIGHTS, scoreCandidate, stableHash, type Candidate, type ScoringContext } from "./assign";
 import { freeMinutes, loadAvailabilityBatch } from "./availability";
+import { loadCoverage } from "./coverage";
 import { minutesBetween, resolveTermForDate, windowKeyFor } from "./ledger";
 import { addDays, isoWeekday, weekIndexOf } from "./time";
 
@@ -110,6 +111,10 @@ export async function previewShift(
     "select person_id from person_skill where skill_id=?", shift.requiredSkillId)).map(row => row.personId)) : null;
   const personIds = persons.map((p) => p.id);
   const { slots, byPerson } = await loadAvailabilityBatch(db, personIds, term.id, shift.id);
+  // 课表缺失或不覆盖这一周的人不能当作「有空」：仍可手动安排，但排在后面，自动排班不选。
+  const coverage = await loadCoverage(db, JSON.stringify(personIds));
+  const coverageOfPerson = new Map(personIds.map((id) => [id, coverage.verdict(id, shift.startsAt.slice(0, 10)).coverage]));
+  const usesTimetables = [...coverageOfPerson.values()].some((value) => value === "full");
 
   const ledgerRows = await dbAll<LedgerRow>(
     db,
@@ -215,10 +220,12 @@ export async function previewShift(
       score: breakdown.score,
       breakdown,
       excluded: null,
+      coverage: coverageOfPerson.get(item.person.id) ?? "none",
     });
   }
 
-  candidates.sort((a, b) => b.score - a.score || stableHash(shift.id + a.personId) - stableHash(shift.id + b.personId));
+  const known = (c: CandidateView) => (c.coverage === "full" ? 0 : 1);
+  candidates.sort((a, b) => known(a) - known(b) || b.score - a.score || stableHash(shift.id + a.personId) - stableHash(shift.id + b.personId));
 
   return {
     shift,
@@ -226,6 +233,7 @@ export async function previewShift(
     excluded,
     appliedWeights: config.weights,
     cooldownDays: config.cooldownDays,
+    usesTimetables,
   };
 }
 
@@ -276,7 +284,9 @@ export async function assignShift(
   const term = await resolveTermForDate(db, shift.startsAt);
   const windowKey = windowKeyFor(term, shift.startsAt);
 
-  let chosen: CandidateView | null = preview.candidates[0] ?? null;
+  // 自动选人：部门在用课表时，只从课表可信的候选里选，不把「没交课表」当成「有空」。
+  const automatic = preview.usesTimetables ? preview.candidates.filter((c) => c.coverage === "full") : preview.candidates;
+  let chosen: CandidateView | null = automatic[0] ?? null;
   if (personId) {
     chosen = preview.candidates.find((c) => c.personId === personId) ?? null;
     if (!chosen) {
@@ -291,7 +301,12 @@ export async function assignShift(
       throw conflict(`无法安排该成员：${why ? (reasonText[why.reason] ?? why.reason) : "不在候选范围"}`);
     }
   }
-  if (!chosen) throw conflict("没有可用候选，无法自动分配");
+  if (!chosen)
+    throw conflict(
+      preview.candidates.length > 0
+        ? "剩下的候选课表缺失或不覆盖这一周，无法确认有空；请先补课表或手动指定"
+        : "没有可用候选，无法自动分配",
+    );
 
   const existing = await dbOne<{ c: number }>(
     db,
@@ -416,7 +431,8 @@ export async function autoAssignTask(
   );
 
   const ranked = await Promise.all(shifts.map(async shift => ({
-    id: shift.id, candidates: (await previewShift(db, shift.id, config)).candidates.length,
+    id: shift.id, candidates: await previewShift(db, shift.id, config).then((preview) =>
+      preview.usesTimetables ? preview.candidates.filter((c) => c.coverage === "full").length : preview.candidates.length),
   })));
   ranked.sort((a, b) => a.candidates - b.candidates);
   let assigned = 0;

@@ -148,12 +148,46 @@ describe("排班链路", () => {
 
 
 describe("排班边界", () => {
+  /** 给没有课的人一门无固定时段的课：课表已交、整周有空。 */
+  async function enrollWithoutMeetings(db: D1Stub, ...persons: string[]): Promise<void> {
+    await run(db, "insert into course (id,term_id,code,name,teacher,created_at) values ('c2','t1','ART','美育教育',null,?)", NOW);
+    for (const id of persons)
+      await run(db, "insert into enrollment (id,person_id,course_id,term_id,status,created_at) values (?,?,'c2','t1','active',?)", `e2-${id}`, id, NOW);
+  }
+
   it("自动排满多人数班次，不重复选择同一成员", async () => {
     const db = await seed();
+    await enrollWithoutMeetings(db, "p2", "p3");
     await run(db, "update shift set required_headcount=2");
     const result = await autoAssignTask(db as unknown as D1Database, "task1", { ...CONFIG, cooldownDays: 0 }, "tester");
     expect(result).toEqual({ assigned: 2, skipped: 0 });
     expect(await db.prepare("select count(*) as n from assignment").first()).toMatchObject({ n: 2 });
+  });
+  it("没交课表的人排在后面、不被自动排班，但可以手动指定", async () => {
+    const db = await seed();
+    // 张三有课表（此时段有课）、李四交了课表且有空、王五没有任何课表。
+    await enrollWithoutMeetings(db, "p2");
+    await run(db, "update shift set required_headcount=2");
+    const preview = await previewShift(db as unknown as D1Database, "sh1", { ...CONFIG, cooldownDays: 0 });
+    expect(preview.usesTimetables).toBe(true);
+    expect(preview.candidates.map((c) => [c.personId, c.coverage])).toEqual([["p2", "full"], ["p3", "none"]]);
+
+    const result = await autoAssignTask(db as unknown as D1Database, "task1", { ...CONFIG, cooldownDays: 0 }, "tester");
+    expect(result).toEqual({ assigned: 1, skipped: 1 });
+    expect(await db.prepare("select person_id from assignment").first()).toMatchObject({ person_id: "p2" });
+    await expect(assignShift(db as unknown as D1Database, "sh1", null, { ...CONFIG, cooldownDays: 0 }, "tester")).rejects.toThrow(/课表缺失/);
+
+    const manual = await assignShift(db as unknown as D1Database, "sh1", "p3", { ...CONFIG, cooldownDays: 0 }, "tester");
+    expect(manual.assignment.personId).toBe("p3");
+  });
+  it("整个部门都没有课表时，自动排班照常工作", async () => {
+    const db = await seed();
+    await run(db, "delete from enrollment");
+    const preview = await previewShift(db as unknown as D1Database, "sh1", { ...CONFIG, cooldownDays: 0 });
+    expect(preview.usesTimetables).toBe(false);
+    await run(db, "update shift set required_headcount=3");
+    const result = await autoAssignTask(db as unknown as D1Database, "task1", { ...CONFIG, cooldownDays: 0 }, "tester");
+    expect(result).toEqual({ assigned: 3, skipped: 0 });
   });
   it("节次之外的请假也会阻止分配", async () => {
     const db = await seed();

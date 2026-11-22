@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { MAX_DURATION_MINUTES, MIN_DURATION_MINUTES, parseClock } from "../../shared/free-windows";
 import type { FreeWindowMode } from "../../shared/types";
-import { loadFreeWindows, loadMealBlocks } from "../domain/free-windows";
+import { loadFreeWindows, loadMealBlocks, loadWeekRoster } from "../domain/free-windows";
 import type { Env } from "../env";
 import { badRequest, readJson } from "../lib/core";
 
@@ -84,6 +84,20 @@ freeWindows.post("/free-windows", async (c) => {
     bufferMinutes: intIn(body.bufferMinutes, "bufferMinutes", 0, 120, 0),
   });
   return c.json(result);
+});
+
+/**
+ * 只读：一周内所选人员的课表可信度与全部占用。前端据此即时回答任意时段「谁有空」。
+ * weekStart 可以是这一周里的任意一天，可早于今天。
+ */
+freeWindows.post("/who-free", async (c) => {
+  const body = await readJson<Record<string, unknown>>(c);
+  const personIds = idList(body.personIds, "personIds");
+  if (personIds.length === 0 || personIds.length > MAX_PEOPLE) throw badRequest(`人员须为 1–${MAX_PEOPLE} 人`);
+  const weekStart = body.weekStart;
+  if (typeof weekStart !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(weekStart) || Number.isNaN(Date.parse(weekStart)))
+    throw badRequest("weekStart 须为 YYYY-MM-DD");
+  return c.json(await loadWeekRoster(c.env.DB, personIds, weekStart));
 });
 
 export { freeWindows };
