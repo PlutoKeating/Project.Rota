@@ -97,6 +97,8 @@
 
 `preview` 请求体（均可选）：`{ "cooldownDays": 3, "weights": {...} }`，缺省读 `/admin/settings`。
 
+候选带 `coverage`（规则同 `/who-free`）：班次那一周课表缺失或不覆盖的人仍在候选里、可手动指定，但排在课表可信的人之后。返回的 `usesTimetables` 表示部门里至少一人有可信课表；此时不带 `personId` 的 `assign` 与 `auto-assign` 只从 `coverage=full` 的候选里选，选不出时返回 409，未填席位计入 `skipped`。整个部门都没有课表时不受此限制。
+
 ## 公平
 
 | 方法 | 路径 | 说明 |
@@ -113,7 +115,9 @@
 | `POST` | `/free-windows` | **只算不写**：给定时长的活动，在所选日期范围内最合适的 M 个时间，附到场/缺席名单与热力图 |
 | `GET` | `/meal-blocks` | 全组织统一的饭点（只读，`{ items: MealBlock[] }`），排班课表与找时间面板用来画斜纹 |
 
-请求体 `FreeWindowsInput`（类型见 `src/shared/types.ts`）：
+| `POST` | `/who-free` | **只算不写**：`{ personIds, weekStart }` → 一周内这些人的课表可信度与全部占用（`WeekRoster`），前端据此即时回答任意时段谁有空 |
+
+`/free-windows` 请求体 `FreeWindowsInput`（类型见 `src/shared/types.ts`）：
 
 | 字段 | 默认 | 约束 |
 | --- | --- | --- |
@@ -132,7 +136,7 @@
 规则：
 
 - 「能到」= 活动整段内没有任何忙碌。忙碌来源：课程 occurrence（停课除外）、个人课表事件、已批准请假/黑名单、任意部门 `proposed/confirmed/completed` 的排班（班次未取消）。
-- 当天没有学期覆盖（`start_date` + `week_count` 周），或此人在覆盖学期没有任何选课/个人课表条目时记为**未知**：不算能到，必到者未知视为不满足。
+- 当天没有学期覆盖（`start_date` + `week_count` 周）、此人在覆盖学期没有任何选课/个人课表条目，或课表只导入了个别周且不含当天所在周时记为**未知**：不算能到，必到者未知视为不满足。后一种情况在 `people[].knownWeeks` 列出实际覆盖的周次。
 - 饭点读取 `/admin/settings` 的 `mealBlocks`（缺省午饭 12:00–13:30、晚饭 17:30–18:30）。`all` / `quorum` 的活动不得与任何饭点重叠；`meal` 的活动须与某个饭点重叠至少 30 分钟（活动更短时为整段），并优先最贴合饭点的开始时间。
 - 开始时间按 15 分钟对齐。同一天里连续可行、到场名单完全相同的开始时间合并为一个可挪动区间（`flexStart`–`flexEnd`），只推荐区间内最舒服的开始时间：前后紧挨其他安排的到场者最少、整点/半点优先、越早越好。
 - 排序：`all` / `meal` 为到场人数↓ → 舒适度 → 紧挨人数↑ → 时间↑；`quorum` 为舒适度 → 到场人数↓ → 紧挨人数↑ → 时间↑。舒适度按周末、早于 08:00 开始、晚于 21:30 结束各计 1。按此顺序贪心选取不重叠、每天最多 2 个的前 `count` 个。
@@ -140,6 +144,18 @@
 返回 `FreeWindowsResult`：`windows[]` 含 `startsAt/endsAt/minutes`（活动时长）、`flexStart/flexEnd`、`free`（能到的人员 ID）、`busy`（`{personId, reason: course|leave|blacklist|assignment, label}`，取时段内第一条冲突）、`unknown`、`tight`（能到但前后紧挨其他安排）、`notes`（`weekend|early|late`）；`heatmap[]` 每天一行，`free`/`unknown` 为每 15 分钟整格有空/未知人数；另回显 `durationMinutes`、`mode`、`minAttendees`、`mealBlocks` 与 `people`。无结果时 `emptyReason` 为 `no_days` / `window_too_short` / `meal_conflict`（扣除饭点放不下，或聚餐时范围不含饭点）/ `required_unavailable` / `quorum_unreachable` / `no_free_time`；`bestAttendees` 为满足饭点与必到条件时最多能到的人数。
 
 固定北京时间（+08:00）；接口只读，不写审计。
+
+### 谁有空
+
+`POST /who-free` 请求体 `WhoFreeInput`：`personIds` 为 1–300 个已存在的人员 ID；`weekStart` 为这一周里任意一天的 `YYYY-MM-DD`（服务端取其周一，可早于今天）。参数不合法或人员不存在返回 400。
+
+返回 `WeekRoster`：`weekStart`（周一）、`termId` / `termName` / `weekIndex`（不在学期内为 null）、`people[]`、`busy[]` 和 `reference[]`。
+
+- `people[].coverage`：`full` 可以判断；`none` 该学期没有任何课表条目；`no_term` 这一周不在任何学期内；`partial` 课表只在 1–2 个周有课、学期不少于 6 周且不含这一周（典型是只交了一张单周截图），此时附 `knownWeeks` 与离本周最近的 `referenceWeek`。
+- `busy[]`：本周与之相交的全部占用 `{personId, startsAt, endsAt, reason, label}`，来源与 `/free-windows` 相同（课程 occurrence、个人课表事件、已批准请假/黑名单、任意部门的有效排班）。
+- `reference[]`：`partial` 人员参考周的课程平移到本周后的区间，只作提示，不算确定占用。
+
+某个时段的名单由前端用 `src/shared/who-free.ts` 的 `whoIsFree` 计算：区间内有确定占用 → 没空（取最早一条原因）；否则 `coverage=full` → 有空；其余 → 不确定。确定的占用优先于不确定，例如没有课表但已请假的人算没空。
 
 ## 旧单文件导入兼容接口
 

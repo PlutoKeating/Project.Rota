@@ -85,3 +85,11 @@ DeepSeek官方Chat接口默认开启思考模式，此时`tool_choice=required`�
 ## 找时间（2026-11-10）
 
 `api/free-windows.ts` 校验人员（1–300，必到须在其中）、活动时长 30–480 分钟（15 的整数倍，且不长于每日范围）、模式 `all/quorum/meal` 与 `quorum` 的至少人数（1–人数）、起始日期 `YYYY-MM-DD`、天数 1–28、个数 1–20、15 分钟对齐的每日窗口、星期与 0–120 分钟缓冲；`GET /meal-blocks` 返回饭点。`domain/free-windows.ts` 的 `loadMealBlocks` 从设置键 `settings` 读取 `mealBlocks`，缺失或损坏时回退默认（午饭 12:00–13:30、晚饭 17:30–18:30）；`api/admin.ts` 保存设置时用共享的 `normalizeMealBlocks` 校验（最多 6 段、名称 1–20 字、15 分钟对齐、结束晚于开始、互不重叠）。取数方式不变：以人员 ID 的 JSON 数组绑定，按 `julianday` 一次取回课程 occurrence、个人课表事件、已批准请假/黑名单与全部门有效排班，以及学期覆盖与「此人在该学期有无课表数据」；无覆盖或无数据的日子记为未知。计算交给 `src/shared/free-windows.ts`：15 分钟格、「下一次不空闲位置」判断整段能到，逐个开始格检查饭点/必到/至少人数，连续且名单相同的开始格合并成可挪动区间，按模式排序后每天最多 2 个地贪心选取，同时输出热力图计数。只读接口不写审计；无新增依赖、迁移或环境变量。
+
+## 谁有空与课表覆盖（2026-11-22）
+
+`domain/coverage.ts` 的 `loadCoverage` 用一条 union 查询取回每人每学期是否有课表条目以及实际有课的周次，返回 `locate(date)` 与 `verdict(personId, date)`；判定规则是 `src/shared/who-free.ts` 的纯函数 `coverageOf`。`loadFreeWindows`、`loadWeekRoster` 与 `previewShift` 都经它判断，三处口径一致。
+
+`domain/free-windows.ts` 把四类占用的取数抽成 `loadBusyRows`，找时间与谁有空共用。`loadWeekRoster` 取目标周的占用；对课表只覆盖个别周的人，按参考周分组再取一次课程并平移到目标周（最多 6 个不同的参考周）。接口只读，不写审计，无新增依赖、迁移或环境变量。
+
+`previewShift` 给候选标注可信度并把非 `full` 的排在后面；`assignShift` 自动选人和 `autoAssignTask` 在 `usesTimetables` 为真时只用 `full` 的候选，手动指定不受限。

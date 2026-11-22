@@ -138,3 +138,7 @@ finish_person 会一次反馈当前人员的课程事实、原件姓名、覆盖
 `components/WeekTimetable.tsx` 是唯一的周视图组件：输入星期列（可带日期与今天标记）、节次、色块（按 `colorKey` 散列取色，同视图撞色顺延）、背景带（饭点斜纹、可挪动范围虚线框）与浓淡（热力图）。纵轴由 `buildAxis` 分段线性映射：节次行固定 52px，非节次空档按 0.5px/分钟压缩并在整点标注，短于 30 分钟的课间为 6px 细线；没有节次时按整点 48px 一行。同一天重叠的色块按经典日历布局并排。色块可为按钮（读屏名称取 `label`）。使用者：`pages/TimetablePage.tsx`（把按节次的格子合并成连续课程/请假色块，周次默认今天所在周）、`pages/SchedulePage.tsx` 的 `ScheduleWeek`（从开始日期起 7 天，班次按真实时间落格，缺人为虚线框）、`components/FreeWindowFinder.tsx`、`agent-import/ReviewWeek.tsx`（按此人作息方案的节次时间落格，点色块打开修改，缺少节次时间的条目列在下方不猜位置）。
 
 `components/FreeWindowFinder.tsx` 一次读取 `/persons`（含成员关系）、当前学期节次与 `/meal-blocks`，在前端按所选部门的有效任期得出候选，再减去勾掉的人、加上搜索添加的人。条件与人员选择以 try/catch 读写 `localStorage` 的 `rota:free-windows:v2`。请求体变化后 350ms 去抖调用 `POST /free-windows`，以递增请求号丢弃过期响应；数字输入失焦或回车时按范围收敛，允许先清空再输入。结果默认选中第一条，周视图跳到其所在周，周导航限于结果范围，有学期时显示「第 N 周」。CSV 在浏览器生成，沿用服务端导出的 BOM 与公式注入防护。`WorkComposer` 的 `initial` 预填新增 `attendees`；勾选直接安排时按班次 × 人员顺序调用 `/shifts/:id/assign`，汇总成功与失败。跨到次日 0 点的时段结束时间预填为 23:59。
+
+## 谁有空（2026-11-22）
+
+`components/WhoIsFree.tsx` 读取 `/persons`、部门和当前学期节次，按所选部门的有效任期得出人员，再以 `POST /who-free` 取回所显示那一周的占用。每格人数和选中时段的名单都由 `src/shared/who-free.ts` 在浏览器里计算，换时段不发请求，只有换周或换部门才重新取数；返回的周与当前周不一致时不使用旧数据。行取当前学期节次，没有节次时按整点 08:00–22:00。选择模型为同一天内的连续节次：点击选一格，点相邻格延长，鼠标可拖动，星期表头选整天；自定义起止时间只影响计算，不改变格子高亮。部门筛选、切片按钮与 CSV 转义复用 `FreeWindowFinder.tsx` 导出的 `isActiveMember`、`Chip`、`csvCell`。
