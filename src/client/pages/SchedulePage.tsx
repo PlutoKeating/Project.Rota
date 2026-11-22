@@ -1,5 +1,6 @@
 import { WorkComposer } from "../components/WorkComposer";
 import { FreeWindowFinder, type WorkDraft } from "../components/FreeWindowFinder";
+import { WhoIsFree } from "../components/WhoIsFree";
 import { FairnessPage } from "./FairnessPage";
 import { TasksPage } from "./TasksPage";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -239,8 +240,13 @@ function PreviewModal({ shift, onClose, onAssigned }: PreviewModalProps) {
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium">
+                          <p className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
                             {candidate.fullName}
+                            {candidate.coverage !== "full" && (
+                              <Badge tone="warning">
+                                {candidate.coverage === "partial" ? "课表不含这一周" : "没有课表"} · 先问本人
+                              </Badge>
+                            )}
                           </p>
                           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                             已排 {candidate.assignedCount} 次 · 空闲{" "}
@@ -503,6 +509,7 @@ export function SchedulePage() {
         <nav aria-label="排班视图" className="flex gap-2">
           {[
             ["shifts", "班次"],
+            ["who", "谁有空"],
             ["tasks", "任务"],
             ["fairness", "公平账本"],
           ].map(([id, label]) => (
@@ -522,6 +529,14 @@ export function SchedulePage() {
           <Button onClick={() => setCreating(true)}>安排工作</Button>
         </div>
       </div>
+      {tab === "who" && (
+        <WhoIsFree
+          onArrange={(next) => {
+            setDraft(next);
+            setCreating(true);
+          }}
+        />
+      )}
       {tab === "tasks" && <TasksPage taskId={null} />}
       {tab === "fairness" && <FairnessPage />}
       <div hidden={tab !== "shifts"} className="space-y-5">

@@ -108,7 +108,7 @@ const RANGES: { id: RangeKey; label: string }[] = [
   { id: "fourWeeks", label: "四周内" },
 ];
 
-const BUSY_LABELS: Record<FreeWindowBusyReason, string> = {
+export const BUSY_LABELS: Record<FreeWindowBusyReason, string> = {
   course: "上课",
   leave: "请假",
   blacklist: "不可排",
@@ -131,7 +131,7 @@ function rangeOf(range: RangeKey, today: string): { fromDate: string; days: numb
   }
 }
 
-function csvCell(value: unknown): string {
+export function csvCell(value: unknown): string {
   const raw = value === null || value === undefined ? "" : String(value);
   const text = /^[\s]*[=+@-]/.test(raw) ? "'" + raw : raw;
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
@@ -142,7 +142,7 @@ function weekdayOfDate(date: string): number {
   return day === 0 ? 7 : day;
 }
 
-function isActiveMember(person: PersonView, orgId: string, today: string): boolean {
+export function isActiveMember(person: PersonView, orgId: string, today: string): boolean {
   return (
     person.status === "active" &&
     person.memberships.some(
@@ -197,7 +197,7 @@ function NumberInput({
   );
 }
 
-function Chip({ active, onClick, children, title }: { active: boolean; onClick: () => void; children: React.ReactNode; title?: string }) {
+export function Chip({ active, onClick, children, title }: { active: boolean; onClick: () => void; children: React.ReactNode; title?: string }) {
   return (
     <button
       type="button"
@@ -329,6 +329,11 @@ export function FreeWindowFinder({ onClose, onArrange }: { onClose: () => void; 
 
   const names = new Map(result?.people.map((p) => [p.id, p.fullName]) ?? []);
   const nameOf = (id: string) => names.get(id) ?? byId.get(id)?.fullName ?? id;
+  const knownWeeks = new Map(result?.people.map((p) => [p.id, p.knownWeeks]) ?? []);
+  const unknownText = (id: string) => {
+    const weeks = knownWeeks.get(id);
+    return weeks?.length ? `只有第 ${weeks.join("、")} 周课表` : "未导入课表";
+  };
   const total = result?.people.length ?? included.length;
   const mealBlocks = result?.mealBlocks ?? meals.data?.items ?? [];
   const mealText = mealBlocks.map((m) => `${m.label} ${m.start}–${m.end}`).join("、");
@@ -340,7 +345,7 @@ export function FreeWindowFinder({ onClose, onArrange }: { onClose: () => void; 
   const missingText = (w: FreeWindow) =>
     [
       ...w.busy.map((b) => `${nameOf(b.personId)}（${BUSY_LABELS[b.reason]}${b.label ? `·${b.label}` : ""}）`),
-      ...w.unknown.map((id) => `${nameOf(id)}（未导入课表）`),
+      ...w.unknown.map((id) => `${nameOf(id)}（${unknownText(id)}）`),
     ].join("、");
 
   function exportCsv(): void {
@@ -472,7 +477,7 @@ export function FreeWindowFinder({ onClose, onArrange }: { onClose: () => void; 
       case "quorum_unreachable":
         return `这段时间最多只能凑到 ${r.bestAttendees} 人。`;
       default:
-        return "没有人能整段空出来；课表未导入或学期未覆盖的人计为未知。";
+        return "没有人能整段空出来；课表未导入、只导入了个别周或学期未覆盖的人计为未知。";
     }
   };
 
@@ -694,6 +699,12 @@ export function FreeWindowFinder({ onClose, onArrange }: { onClose: () => void; 
                     ))}
                   </div>
                 </div>
+                {current.free.length > 0 && (
+                  <p className="text-sm">
+                    <span className="text-slate-500">能到：</span>
+                    {current.free.map(nameOf).join("、")}
+                  </p>
+                )}
                 {missingText(current) && (
                   <p className="text-sm">
                     <span className="text-slate-500">缺：</span>
